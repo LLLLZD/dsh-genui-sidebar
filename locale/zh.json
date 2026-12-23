@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GenUI 右侧栏",
+    "description": "将已有的 GenUI 会话面板移到右侧栏。通过右栏开始页手动打开，需启用 GenUI。"
+  }
+}

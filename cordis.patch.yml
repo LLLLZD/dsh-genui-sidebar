@@ -1,0 +1,3 @@
+- insert:
+    - id: genui-sidebar
+      name: '@local/dsh-genui-sidebar'
