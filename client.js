@@ -66,16 +66,17 @@ window.__ModuleLoader__.load({
       .genui-side { overflow:auto; }
       .genui-side > .genui-mount:not(:has(> :not(:empty))) { display:none; }
       .genui-side > .genui-mount:has(> :not(:empty)) + .genui-hint { display:none; }
-      /* GenUI 0.21 sizes its dock against the composer. Only adapt this portal. */
+      /* Override composer sizing only inside the sidebar portal. */
       .genui-side .genui-mount > div > [data-genui-panel] {
         box-sizing:border-box; width:100%; max-width:none; margin:0; border:0; border-radius:0;
         display:flex; flex-direction:column;
       }
-      .genui-side [data-genui-panel]:has(> [data-genui-panel-body]) { height:100%; }
+      /* On collapse 0.21 removes the body, while 0.22 keeps it hidden. */
+      .genui-side [data-genui-panel]:has(> [data-genui-panel-body]:not([hidden])) { height:100%; }
       .genui-side [data-genui-panel] > [role="separator"][aria-orientation="horizontal"] { display:none; }
       .genui-side [data-genui-panel] > :not([data-genui-panel-body]) { flex:none; }
       .genui-side [data-genui-panel] > [data-genui-panel-body] {
-        flex:1 1 0; min-height:0; min-width:0; height:auto; overflow:auto;
+        flex:1 1 0; min-height:0; min-width:0; height:auto; max-height:none; overflow:auto;
       }
       .genui-hint { display:grid; justify-items:center; text-align:center; gap:8px; padding:32px 12px;
         color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1.55; }

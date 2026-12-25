@@ -18,3 +18,22 @@ test("bundle id, version range, patch and runtime assets", () => {
   assert.deepEqual(Object.keys(locales[0]).sort(), Object.keys(locales[1]).sort());
   for (const meta of locales) assert.ok(meta.title && meta.description);
 });
+
+// Inspect the shipped sidebar rules; verify computed sizes separately in DSH Web.
+function sidebarRule(selector) {
+  const styles = read("client.js").split("const styles = `")[1].split("`")[0];
+  const start = styles.split(`.genui-side ${selector} {`)[1];
+  assert.ok(start, `Missing scoped rule for ${selector}`);
+  return start.split("}")[0].replaceAll(" ", "");
+}
+
+test("sidebar overrides the GenUI 0.22 height cap and keeps scrolling", () => {
+  const body = sidebarRule("[data-genui-panel] > [data-genui-panel-body]");
+  assert.ok(body.includes("max-height:none;"));
+  assert.ok(body.includes("overflow:auto;"));
+});
+
+test("only a present, visible body expands the panel (0.21 removes it, 0.22 hides it)", () => {
+  const panel = sidebarRule("[data-genui-panel]:has(> [data-genui-panel-body]:not([hidden]))");
+  assert.ok(panel.includes("height:100%;"));
+});
