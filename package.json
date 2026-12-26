@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-genui-sidebar",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Move the existing GenUI session panel into the DSH right sidebar.",
   "type": "module",

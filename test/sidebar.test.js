@@ -127,3 +127,122 @@ test("session ownership survives tab closure, transfers between panes, and relea
   release(); assert.equal(first, null); assert.equal(separate, b);
   reopened(); closeB(); other(); f.stop();
 });
+
+const storageKey = "dsh.genui.panel";
+const entry = (seq, type, data) => ({ type: "event", event: { seq, type, data } });
+const turn = (seq, turn) => entry(seq, "turn/start", { turn });
+const spec = { title: "最新流程", panel: true, items: [{ type: "mermaid", code: "graph TD;A-->B" }] };
+const result = (seq, data = {}) => entry(seq, "tool/ptc-dispatch", {
+  name: "render_ui", subCallId: `call-${seq}`, isError: false, meta: spec, ...data,
+});
+const fallback = { title: "GenUI 面板", items: [
+  { type: "text", content: "GenUI · 66 个组件" }, { type: "text" }, { type: "list" }, { type: "text" },
+] };
+const legacy = { maxSeenSeq: 230002, localBarrier: 230002, snapshot: fallback, local: fallback };
+const tail = [turn(15114, 289), result(15134), turn(15142, 290), result(15159), entry(15165, "turn/end", { turn: 290 })];
+
+function follow(initial, stored, unavailable = false) {
+  const f = start();
+  let value = JSON.stringify({ order: ["A", "B"], sessions: { A: stored, B: legacy } });
+  const storage = {
+    getItem(key) { assert.equal(key, storageKey); return value; },
+    setItem(key, next) { assert.equal(key, storageKey); if (unavailable) throw Error("quota"); value = next; },
+  };
+  const listeners = new Set();
+  let snapshot = { entries: initial };
+  const feed = {
+    getSnapshot: () => snapshot,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const changes = [];
+  const stop = f.plugin.watchPanels(feed, "A", change => changes.push(change), storage);
+  return { changes, listeners, stop() { stop(); f.stop(); }, read: () => JSON.parse(value).sessions,
+    send(kind, entries) {
+      snapshot = { change: { kind, entries }, get entries() {
+        assert.equal(kind, "replace", "do not materialize history on streamed events"); return entries;
+      } };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+test("legacy turn/step barrier no longer blocks the latest collapsed PTC panel", () => {
+  const f = follow(tail, legacy);
+  assert.equal(f.changes.length, 1);
+  assert.equal(f.changes[0].reset, true);
+  assert.equal(f.changes[0].update.seq, 15159);
+  assert.equal(f.changes[0].update.spec, spec);
+  const { A, B } = f.read();
+  assert.deepEqual(B, legacy);
+  assert.deepEqual(A, { ...legacy, localBarrier: 15113, maxSeenSeq: 15113 });
+  f.stop();
+});
+
+test("a previously cleared panel or saved tool stays put until a fresh update", () => {
+  for (const stored of [{ ...legacy, snapshot: null, local: null }, { ...legacy, activeToolId: "saved" }]) {
+    const f = follow([], stored);
+    f.send("replace", tail);
+    assert.equal(f.read().A.maxSeenSeq, 15165);
+    assert.equal(f.changes[0].update, null);
+    f.send("append", [result(15170)]);
+    assert.equal(f.changes.at(-1).update.seq, 15170);
+    f.stop();
+  }
+});
+
+test("keep valid barriers, pending edits and unknown cache formats intact", () => {
+  for (const stored of [{ ...legacy, localBarrier: 15159, maxSeenSeq: 15159 },
+    { ...legacy, pending: { ops: [] } }, { ...legacy, maxSeenSeq: 350001 }, { ...legacy, localBarrier: "invalid" }]) {
+    const f = follow(tail, stored);
+    assert.deepEqual(f.read().A, stored);
+    assert.equal(f.changes.length, 0);
+    f.stop();
+  }
+  const f = follow(tail, legacy, true);
+  assert.deepEqual(f.read().A, legacy);
+  assert.equal(f.changes.length, 0);
+  f.stop();
+});
+
+test("only settled panel results publish, not arguments, inline tools, failures or older pages", () => {
+  const f = follow([result(100), entry(101, "session/end-seed", { inherited: true })]);
+  f.send("prepend", [result(50)]);
+  f.send("append", [entry(102, "tool/ptc-dispatch-start", { name: "render_ui", arguments: { spec } }),
+    result(103, { name: "validate_dsh_ui" }), result(104, { isError: true }),
+    result(105, { meta: null }), result(106, { meta: { ...spec, panel: false } }),
+    result(107, { meta: { panel: true, items: [] } }), { type: "transient", event: result(108).event }]);
+  assert.equal(f.changes.length, 0);
+  f.send("append", [result(109)]);
+  f.send("replace", [result(109)]);
+  f.send("append", [entry(110, "tool/call", { callId: "direct", name: "render_ui" })]);
+  f.send("append", [entry(111, "tool/result", { message: { toolCallId: "direct", isError: false }, meta: spec })]);
+  assert.deepEqual(f.changes.map(x => x.update.seq), [109, 111]);
+  f.stop();
+  assert.equal(f.listeners.size, 0);
+  f.send("append", [result(112)]);
+  assert.equal(f.changes.length, 2);
+});
+
+test("a later complete window can lower an unresolved legacy cursor", () => {
+  const f = follow([turn(11780, 229)], legacy);
+  assert.equal(f.changes.length, 0);
+  f.send("replace", tail);
+  assert.equal(f.changes[0].update?.seq, 15159);
+  f.send("append", [result(15170)]);
+  assert.equal(f.changes.at(-1).update.seq, 15170);
+  f.stop();
+});
+
+test("preserve an unrecognized local override and migrate an exact old step", () => {
+  const custom = { title: "用户设置", items: [{ type: "text", content: "保留" }] };
+  const local = follow(tail, { ...legacy, local: custom, snapshot: custom });
+  assert.equal(local.changes[0].update, null);
+  assert.equal(local.read().A.localBarrier, 15165);
+  local.stop();
+  const exact = follow([entry(11844, "assistant/message", { turn: 230, step: 2 }), ...tail],
+    { ...legacy, local: null, localBarrier: -1, snapshot: spec });
+  assert.equal(exact.read().A.localBarrier, -1);
+  assert.equal(exact.read().A.maxSeenSeq, 11844);
+  assert.equal(exact.changes[0].update.seq, 15159);
+  exact.stop();
+});
